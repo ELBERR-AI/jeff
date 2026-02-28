@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>OMNI-TITAN // Red-Purple OS</title>
+    <style>
+        :root { --accent: #ff0044; --primary: #9d00ff; --bg: #0a0015; --glass: rgba(255, 255, 255, 0.05); }
+        body { background: var(--bg); color: #fff; font-family: 'Segoe UI', sans-serif; margin: 0; display: flex; flex-direction: column; height: 100vh; }
+        
+        #header { background: linear-gradient(90deg, var(--accent), var(--primary)); padding: 15px 25px; display: flex; justify-content: space-between; align-items: center; box-shadow: 0 4px 15px rgba(0,0,0,0.5); }
+        #status { font-size: 0.8em; font-weight: bold; text-transform: uppercase; }
+
+        #workspace { display: flex; flex: 1; overflow: hidden; padding: 20px; gap: 20px; }
+        #side-panel { width: 300px; display: flex; flex-direction: column; gap: 15px; }
+        #cam { width: 100%; border-radius: 12px; border: 2px solid var(--primary); background: #000; box-shadow: 0 0 20px rgba(157, 0, 255, 0.3); transform: scaleX(-1); }
+        
+        #chat-section { flex: 1; display: flex; flex-direction: column; background: var(--glass); border-radius: 20px; border: 1px solid rgba(255,255,255,0.1); padding: 20px; backdrop-filter: blur(10px); }
+        #chat-box { flex: 1; overflow-y: auto; padding-right: 10px; }
+        
+        .input-area { display: flex; gap: 10px; margin-top: 20px; padding: 10px; background: rgba(0,0,0,0.3); border-radius: 15px; border: 1px solid var(--primary); }
+        input { flex: 1; background: transparent; border: none; color: #fff; padding: 10px; outline: none; font-size: 1em; }
+        button { background: var(--primary); color: white; border: none; padding: 10px 20px; border-radius: 10px; cursor: pointer; font-weight: bold; transition: 0.2s; }
+        button:hover { background: var(--accent); transform: translateY(-2px); }
+
+        .msg { margin-bottom: 15px; line-height: 1.5; padding: 10px 15px; border-radius: 10px; max-width: 80%; }
+        .user-msg { background: rgba(255,255,255,0.1); align-self: flex-start; }
+        .ai-msg { border-left: 4px solid var(--accent); background: rgba(255,0,68,0.05); }
+        .ai-tag { color: var(--accent); font-weight: bold; margin-right: 8px; }
+    </style>
+</head>
+<body>
+
+    <div id="header">
+        <div>
+            <div style="font-size: 1.5em; font-weight: 800; letter-spacing: 2px;">OMNI-TITAN</div>
+            <div id="status">Syncing Neural Core...</div>
+        </div>
+        <div style="display: flex; gap: 10px;">
+            <button onclick="exportMem()">Export Memory</button>
+            <button onclick="document.getElementById('import-file').click()">Import Memory</button>
+            <input type="file" id="import-file" hidden onchange="importMem(this)">
+        </div>
+    </div>
+
+    <div id="workspace">
+        <div id="side-panel">
+            <video id="cam" autoplay playsinline></video>
+            <div style="font-size: 0.8em; color: var(--primary); padding: 10px;">ACTIVE MEMORY LOGS</div>
+            <div id="frag-list" style="font-size: 0.75em; opacity: 0.6;"></div>
+        </div>
+
+        <div id="chat-section">
+            <div id="chat-box">
+                <div class="msg ai-msg"><span class="ai-tag">TITAN:</span> System online. I'm ready to assist you. What are we working on today?</div>
+            </div>
+            <div class="input-area">
+                <input type="text" id="user-in" placeholder="Type a message...">
+                <button id="send-btn">SEND</button>
+            </div>
+        </div>
+    </div>
+
+    <script type="module">
+        import { pipeline, env } from 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.0.0';
+        
+        env.allowLocalModels = false;
+        env.useBrowserCache = true;
+
+        let bot;
+        const status = document.getElementById('status');
+        const chatBox = document.getElementById('chat-box');
+        const fragList = document.getElementById('frag-list');
+
+        // 1. MEMORY MANAGEMENT
+        function saveMsg(role, text) {
+            let logs = JSON.parse(localStorage.getItem('titan_v2_mem') || '[]');
+            logs.push({ role, text });
+            localStorage.setItem('titan_v2_mem', JSON.stringify(logs.slice(-50)));
+            renderFrags();
+        }
+
+        function loadHistory() {
+            let logs = JSON.parse(localStorage.getItem('titan_v2_mem') || '[]');
+            logs.forEach(m => appendUI(m.role, m.text, false));
+            renderFrags();
+        }
+
+        function renderFrags() {
+            let logs = JSON.parse(localStorage.getItem('titan_v2_mem') || '[]');
+            fragList.innerHTML = logs.map(m => `<div>• ${m.text.substring(0,30)}...</div>`).reverse().join('');
+        }
+
+        // 2. NATURAL VOICE ENGINE
+        function speak(text) {
+            window.speechSynthesis.cancel();
+            const utterance = new SpeechSynthesisUtterance(text);
+            
+            // Setting for Natural Human Sound
+            utterance.pitch = 1.0; 
+            utterance.rate = 1.0; 
+            utterance.volume = 1.0;
+
+            const voices = window.speechSynthesis.getVoices();
+            // Try to find a high-quality "Natural" voice
+            utterance.voice = voices.find(v => v.name.includes('Natural') || v.name.includes('Google US English')) || voices[0];
+            
+            window.speechSynthesis.speak(utterance);
+        }
+
+        // 3. AI INITIALIZATION
+        async function init() {
+            loadHistory();
+            try {
+                status.innerText = "STATUS: INITIALIZING WEBGPU...";
+                // Smaller 0.5B model for speed and reliable loading
+                bot = await pipeline('text-generation', 'onnx-community/Qwen2.5-0.5B-Instruct', {
+                    device: 'webgpu', dtype: 'q4'
+                });
+                status.innerText = "STATUS: SYSTEM ONLINE";
+            } catch (e) {
+                status.innerText = "STATUS: WEBGPU UNAVAILABLE. USING WASM.";
+                bot = await pipeline('text-generation', 'HuggingFaceTB/SmolLM2-135M-Instruct', { device: 'wasm' });
+            }
+            navigator.mediaDevices.getUserMedia({video: true}).then(s => document.getElementById('cam').srcObject = s).catch(()=>{});
+        }
+
+        // 4. CHAT LOGIC
+        window.handleChat = async () => {
+            const input = document.getElementById('user-in');
+            const val = input.value.trim();
+            if(!val || !bot) return;
+
+            appendUI("USER", val, true);
+            input.value = "";
+
+            // Personality System Prompt
+            const prompt = `<|im_start|>system\nYou are Omni-Titan, a helpful, intelligent, and articulate human-like assistant. Your goal is to provide clear, logical, and helpful answers. You are friendly and professional.<|im_end|>\n<|im_start|>user\n${val}<|im_end|>\n<|im_start|>assistant\n`;
+            
+            const out = await bot(prompt, { max_new_tokens: 150, temperature: 0.7 });
+            const reply = out[0].generated_text.split('assistant\n').pop().trim();
+            
+            appendUI("TITAN", reply, true);
+            speak(reply);
+        };
+
+        function appendUI(role, text, save) {
+            const cls = role === "USER" ? "user-msg" : "ai-msg";
+            const tag = role === "USER" ? "YOU" : "TITAN";
+            chatBox.innerHTML += `<div class="msg ${cls}"><span class="ai-tag">${tag}:</span> ${text}</div>`;
+            chatBox.scrollTop = chatBox.scrollHeight;
+            if(save) saveMsg(role, text);
+        }
+
+        // 5. IMPORT / EXPORT
+        window.exportMem = () => {
+            const blob = new Blob([localStorage.getItem('titan_v2_mem')], {type: 'application/json'});
+            const a = document.createElement('a');
+            a.href = URL.createObjectURL(blob);
+            a.download = 'Titan_Memory_Cloud.json';
+            a.click();
+        };
+
+        window.importMem = (input) => {
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                localStorage.setItem('titan_v2_mem', e.target.result);
+                location.reload();
+            };
+            reader.readAsText(input.files[0]);
+        };
+
+        document.getElementById('send-btn').onclick = window.handleChat;
+        document.getElementById('user-in').onkeypress = (e) => { if(e.key === 'Enter') window.handleChat(); };
+        
+        // Needed because getVoices() is async
+        window.speechSynthesis.onvoiceschanged = () => {};
+
+        init();
+    </script>
+</body>
+</html>
